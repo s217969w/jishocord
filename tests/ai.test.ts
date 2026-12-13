@@ -38,7 +38,9 @@ test('正規語候補と表記ゆれを構造化応答として受け付ける',
     canonicalWord: 'BFS',
     aliases: ['bfs', 'ビーエフエス'],
   });
-  const result = aiResponseForTest.parseResponse(response);
+  assert.equal(aiResponseForTest.parseResponse(response, 'network').type, 'invalid_response');
+  assert.equal(aiResponseForTest.parseResponse(response, 'algorithm').type, 'generated');
+  const result = aiResponseForTest.parseResponse(response, null);
   assert.equal(result.type, 'generated');
   if (result.type === 'generated') {
     assert.deepEqual(result.entry.aliases, ['bfs', 'ビーエフエス']);

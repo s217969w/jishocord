@@ -24,7 +24,7 @@ test('/ask selects the requested, guild, or legacy explanation on a dictionary h
     let reply = '';
     await onAsked({
       guildId, user: { id: 'user' },
-      options: { getString: () => 'BFS', getInteger: () => level },
+      options: { getString: (name: string) => name === 'word' ? 'BFS' : null, getInteger: () => level },
       deferReply: async () => {},
       editReply: async (message: { content: string }) => { reply = message.content; },
     } as unknown as ChatInputCommandInteraction);

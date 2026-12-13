@@ -1,8 +1,8 @@
 import { CacheType, ChatInputCommandInteraction } from 'discord.js';
 import { askAI } from '../../../back/AI.js';
 import { addWord, getTips } from '../../../back/DB.js';
-import { fields, AiResult, AppResult, DictionaryEntry, DictionaryScope } from '../../../back/interface.js';
-import { neutralizeDiscordMentions } from '../../../back/validation.js';
+import { fields, type FieldTag, AiResult, AppResult, DictionaryEntry, DictionaryScope } from '../../../back/interface.js';
+import { fieldSchema, neutralizeDiscordMentions } from '../../../back/validation.js';
 
 export type GenerateResult =
   | { type: 'found'; entry: DictionaryEntry; technicalLevel: number }
@@ -14,14 +14,14 @@ export async function generateData(
   word: string,
   guildId: string | null,
   discordUserId?: string,
-  registrationScope?: DictionaryScope,
+  { registrationScope, fieldTag = null }: { registrationScope?: DictionaryScope; fieldTag?: FieldTag | null } = {},
 ): Promise<GenerateResult> {
   const found = await getTips(word, guildId);
   if (!found.ok) return { type: 'temporary_error', message: found.message };
   const { entry, technicalLevel } = found.value;
   if (entry) return { type: registrationScope ? 'already_exists' : 'found', entry, technicalLevel };
 
-  const generated = await askAI(word);
+  const generated = await askAI(word, fieldTag);
   if (generated.type === 'not_explainable') return { type: 'not_explainable' };
   if (generated.type !== 'generated') return aiFailureToUi(generated);
   const saved = await addWord(generated.entry, { guildId, discordUserId }, registrationScope ?? 'public');
@@ -60,7 +60,7 @@ export function makeReply(data: DictionaryEntry, level: number): string {
     description += '\n\n';
   }
   if (data.fieldTag) description += `小分野: ${fields[data.fieldTag]}\n`;
-  if (data.wordLevel !== null) description += `単語レベル: ${data.wordLevel}\n`;
+  //if (data.wordLevel !== null) description += `単語レベル: ${data.wordLevel}\n`;
   const detail = data.details[level];
   description += `${data.summary}\n${detail ?? data.details[1]}`;
   if (detail == null) description += '\n※指定レベルの説明は未登録のため、標準の説明を表示しています。';
@@ -79,7 +79,8 @@ export function makeReply(data: DictionaryEntry, level: number): string {
 export async function onAsked(interaction: ChatInputCommandInteraction<CacheType>): Promise<void> {
   await interaction.deferReply({ flags: 'Ephemeral' });
   const word = interaction.options.getString('word', true);
-  const result = await generateData(word, interaction.guildId, interaction.user.id);
+  const fieldTag = fieldSchema.nullable().parse(interaction.options.getString('field'));
+  const result = await generateData(word, interaction.guildId, interaction.user.id, { fieldTag });
   if (result.type === 'not_explainable') {
     await interaction.editReply('ごめんなさい、その言葉は説明できなかったよ。');
     return;

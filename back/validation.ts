@@ -13,7 +13,7 @@ const safeText = (max: number, min = 0) =>
 
 export const aliasSchema = safeText(dictionaryLimits.alias, 1);
 
-const fieldSchema = z.enum(Object.keys(fields) as FieldTag[]);
+export const fieldSchema = z.enum(Object.keys(fields) as FieldTag[]);
 const wordLevelSchema = z.number().int().min(0).max(4);
 export const dictionaryInputSchema = z.object({
   word: safeText(dictionaryLimits.word, 1),

@@ -20,6 +20,7 @@ const scopeOption = (option: import('discord.js').SlashCommandStringOption) =>
     .setRequired(true)
     .addChoices({ name: 'ローカル', value: 'local' }, { name: 'パブリック', value: 'public' });
 
+const fieldChoices = Object.entries(fields).map(([value, name]) => ({ name, value }));
 const levelChoices = audienceLevels.map((name, value) => ({ name: `${value} ${name}`, value }));
 
 const commands = [
@@ -31,6 +32,7 @@ const commands = [
     .setName('ask')
     .setDescription('技術用語の説明を表示します')
     .addStringOption((option) => option.setName('word').setDescription('調べたい単語').setRequired(true))
+    .addStringOption((option) => option.setName('field').setDescription('新規生成時の小分野（省略時はAIが選択）').addChoices(...fieldChoices))
     .addIntegerOption((option) => option.setName('level').setDescription('説明の技術レベル（省略時はサーバー設定）').addChoices(...levelChoices)),
   new SlashCommandBuilder()
     .setName('server-level').setDescription('サーバーの説明レベルを設定します')
@@ -63,7 +65,7 @@ const commands = [
     .addIntegerOption((option) => option.setName('detail-level').setDescription('編集する説明のレベル').addChoices(...levelChoices))
     .addIntegerOption((option) => option.setName('word-level').setDescription('単語のレベル').setMinValue(0).setMaxValue(4))
     .addStringOption((option) => option.setName('field').setDescription('小分野')
-      .addChoices(...Object.entries(fields).map(([value, name]) => ({ name, value }))))
+      .addChoices(...fieldChoices))
     .addStringOption((option) => option.setName('canonicalword').setDescription('承認時に使う正規語候補'))
     .addStringOption((option) => option.setName('aliases').setDescription('表記ゆれ候補（カンマ区切り、最大4件）')),
   new SlashCommandBuilder()
@@ -134,7 +136,7 @@ export async function interactionHandler(interaction: Interaction<CacheType>): P
     const context = { guildId: interaction.guildId, discordUserId: interaction.user.id };
     if (interaction.commandName === 'register') {
       await interaction.deferReply({ flags: 'Ephemeral' });
-      const result = await generateData(word, interaction.guildId, interaction.user.id, scope);
+      const result = await generateData(word, interaction.guildId, interaction.user.id, { registrationScope: scope });
       const content = result.type === 'found'
         ? `${makeReply(result.entry, result.technicalLevel)}\n\n登録候補を作成しました。内容を確認して \`/approve\` してください。`
         : result.type === 'already_exists'

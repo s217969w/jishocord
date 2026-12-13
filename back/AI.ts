@@ -1,19 +1,21 @@
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { z } from 'zod';
-import { fields, AiResult } from './interface.js';
+import { fields, AiResult, type FieldTag } from './interface.js';
 import { createLogContext, logError } from './logger.js';
 import { dictionaryInputSchema } from './validation.js';
 
 dotenv.config();
 
 const responseSchema = z.union([dictionaryInputSchema, z.null()]);
-const structPrompt = `
-技術用語「{word}」について、次のJSON形式で出力してください。
+const structPrompt = (word: string, fieldTag: FieldTag | null) => `
+技術用語「${word}」について、次のJSON形式で出力してください。
 word: 単語
 fullWord: 略称の場合の正式名称（なければnull）
 Japanese: 正式名称が英語の場合の日本語訳（なければnull）
-fieldTag: 最も近い小分野を次から選ぶ。${JSON.stringify(fields)}
+fieldTag: ${fieldTag === null
+  ? `最も近い小分野を次から選ぶ。${JSON.stringify(fields)}`
+  : `「${fields[fieldTag]}」の文脈で用語を説明し、fieldTagには "${fieldTag}" を使う。この分野の用語として説明できない場合はnullを返す。`}
 wordLevel: 用語自体の知名度と説明のしやすさで分類する。0 一般（ファイル）、1 入門（変数）、2 基礎（BFS、TCP）、3 発展（BGP）、4 専門（セグメント木）。
 summary: IT初学者にも通じる一文の概要。専門語には直後の括弧で言い換えを付ける。
 details: レベル0〜3の順に、各レベル向けの正確な説明をそれぞれ2〜3文で書いた4要素の配列。
@@ -45,7 +47,7 @@ function classifyError(error: unknown): Exclude<AiResult, { type: 'generated' } 
   return { type: 'external_error', message };
 }
 
-function parseResponse(text: string | undefined): AiResult {
+function parseResponse(text: string | undefined, fieldTag: FieldTag | null = null): AiResult {
   if (!text) return { type: 'invalid_response', message: 'AI応答が空です。' };
   let parsed: unknown;
   try {
@@ -61,10 +63,13 @@ function parseResponse(text: string | undefined): AiResult {
   if (!result.success || result.data === null) {
     return { type: 'invalid_response', message: result.success ? 'AI応答が空です。' : result.error.message };
   }
+  if (fieldTag !== null && result.data.fieldTag !== fieldTag) {
+    return { type: 'invalid_response', message: 'AI応答の小分野が指定と一致しません。' };
+  }
   return { type: 'generated', entry: result.data };
 }
 
-export async function askAI(word: string): Promise<AiResult> {
+export async function askAI(word: string, fieldTag: FieldTag | null = null): Promise<AiResult> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return { type: 'external_error', message: 'GEMINI_API_KEY is not set' };
   const ai = new GoogleGenAI({ apiKey });
@@ -75,14 +80,14 @@ export async function askAI(word: string): Promise<AiResult> {
     try {
       const response = await ai.models.generateContent({
         model: 'gemini-2.5-flash-lite',
-        contents: [{ role: 'user', parts: [{ text: structPrompt.replaceAll('{word}', word) }] }],
+        contents: [{ role: 'user', parts: [{ text: structPrompt(word, fieldTag) }] }],
         config: {
           responseMimeType: 'application/json',
           responseJsonSchema: z.toJSONSchema(responseSchema, { io: 'input' }),
           httpOptions: { timeout: 10_000 },
         },
       });
-      result = parseResponse(response.text);
+      result = parseResponse(response.text, fieldTag);
     } catch (error) {
       result = classifyError(error);
     }
