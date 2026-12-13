@@ -24,6 +24,7 @@ canonicalWord: 入力語とaliasesを含む候補のうち、最も一般的な�
 aliases: 表記ゆれを0〜4件。大小文字、全角・半角、空白・ハイフン、略称、カタカナ表記、などに限定し、関連語や意味の異なる語を含めない
 存在しない、説明できない、または不適切な用語の場合はnullを返してください。
 summaryとdetailsは、正確性を優先しつつ、知的で落ち着いた少女の親しみやすい口調にしてください。
+また、太字や数式などのmarkdown記法は使用しないでください。
 `;
 
 const retryableTypes = new Set<AiResult['type']>(['invalid_response', 'rate_limited', 'unavailable', 'timeout']);
