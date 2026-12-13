@@ -2,8 +2,8 @@ import { Client, Events, GatewayIntentBits, REST, type Message } from 'discord.j
 import dotenv from 'dotenv';
 import { ensureGuildSettings, markGuildDeparted } from './back/DB.js';
 import { Envs } from './back/interface.js';
-import { interactionHandler, registerCommands } from './front/command.js';
-import { generateData, makeReply } from './front/commandHandler/ask.js';
+import { interactionHandler, registerCommands } from './front/discord/command.js';
+import { generateData, makeReply } from './front/discord/commandHandler/ask.js';
 
 dotenv.config();
 
@@ -56,7 +56,7 @@ client.on(Events.MessageCreate, async (message: Message) => {
   try {
     const result = await generateData(word, message.guildId, message.author.id);
     const content = result.type === 'found' || result.type === 'already_exists'
-      ? makeReply(result.entry)
+      ? makeReply(result.entry, result.technicalLevel)
       : result.type === 'not_explainable'
         ? 'ごめんなさい、その言葉は説明できなかったよ。'
         : result.message;

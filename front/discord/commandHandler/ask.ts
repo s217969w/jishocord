@@ -1,12 +1,12 @@
 import { CacheType, ChatInputCommandInteraction } from 'discord.js';
-import { askAI } from '../../back/AI.js';
-import { addWord, getTips } from '../../back/DB.js';
-import { AiResult, AppResult, DictionaryEntry, DictionaryScope } from '../../back/interface.js';
-import { neutralizeDiscordMentions } from '../../back/validation.js';
+import { askAI } from '../../../back/AI.js';
+import { addWord, getTips } from '../../../back/DB.js';
+import { fields, AiResult, AppResult, DictionaryEntry, DictionaryScope } from '../../../back/interface.js';
+import { neutralizeDiscordMentions } from '../../../back/validation.js';
 
 export type GenerateResult =
-  | { type: 'found'; entry: DictionaryEntry }
-  | { type: 'already_exists'; entry: DictionaryEntry }
+  | { type: 'found'; entry: DictionaryEntry; technicalLevel: number }
+  | { type: 'already_exists'; entry: DictionaryEntry; technicalLevel: number }
   | { type: 'not_explainable' }
   | { type: 'temporary_error'; message: string };
 
@@ -14,36 +14,19 @@ export async function generateData(
   word: string,
   guildId: string | null,
   discordUserId?: string,
+  registrationScope?: DictionaryScope,
 ): Promise<GenerateResult> {
   const found = await getTips(word, guildId);
   if (!found.ok) return { type: 'temporary_error', message: found.message };
-  if (found.value) return { type: 'found', entry: found.value };
+  const { entry, technicalLevel } = found.value;
+  if (entry) return { type: registrationScope ? 'already_exists' : 'found', entry, technicalLevel };
 
   const generated = await askAI(word);
   if (generated.type === 'not_explainable') return { type: 'not_explainable' };
   if (generated.type !== 'generated') return aiFailureToUi(generated);
-
-  const saved = await addWord(generated.entry, { guildId, discordUserId }, 'public');
+  const saved = await addWord(generated.entry, { guildId, discordUserId }, registrationScope ?? 'public');
   if (!saved.ok) return saveFailureToUi(saved);
-  return { type: 'found', entry: saved.value };
-}
-
-export async function registerGeneratedWord(
-  word: string,
-  guildId: string | null,
-  discordUserId: string,
-  scope: DictionaryScope,
-): Promise<GenerateResult> {
-  const existing = await getTips(word, guildId);
-  if (!existing.ok) return { type: 'temporary_error', message: existing.message };
-  if (existing.value) return { type: 'already_exists', entry: existing.value };
-
-  const generated = await askAI(word);
-  if (generated.type === 'not_explainable') return { type: 'not_explainable' };
-  if (generated.type !== 'generated') return aiFailureToUi(generated);
-  const saved = await addWord(generated.entry, { guildId, discordUserId }, scope);
-  if (!saved.ok) return saveFailureToUi(saved);
-  return { type: 'found', entry: saved.value };
+  return { type: 'found', entry: saved.value, technicalLevel };
 }
 
 function aiFailureToUi(result: Exclude<AiResult, { type: 'generated' } | { type: 'not_explainable' }>): GenerateResult {
@@ -69,14 +52,18 @@ function saveFailureToUi(result: Extract<AppResult<DictionaryEntry>, { ok: false
   return { type: 'temporary_error', message: '説明は作れましたが、保存できませんでした。時間をおいて試してね。' };
 }
 
-export function makeReply(data: DictionaryEntry): string {
+export function makeReply(data: DictionaryEntry, level: number): string {
   let description = `${data.word}【${data.pronounce}】\n\n`;
   if (data.fullWord !== null) {
     description += data.fullWord;
     if (data.Japanese !== null) description += `, ${data.Japanese}`;
     description += '\n\n';
   }
-  description += `${data.summary}\n${data.detail}`;
+  if (data.fieldTag) description += `小分野: ${fields[data.fieldTag]}\n`;
+  if (data.wordLevel !== null) description += `単語レベル: ${data.wordLevel}\n`;
+  const detail = data.details[level];
+  description += `${data.summary}\n${detail ?? data.details[1]}`;
+  if (detail == null) description += '\n※指定レベルの説明は未登録のため、標準の説明を表示しています。';
   if (data.status !== 'approved') {
     if (data.canonicalWordCandidate) {
       description += `\n正規語候補: ${data.canonicalWordCandidate}`;
@@ -101,5 +88,5 @@ export async function onAsked(interaction: ChatInputCommandInteraction<CacheType
     await interaction.editReply(result.message);
     return;
   }
-  await interaction.editReply({ content: makeReply(result.entry), allowedMentions: { parse: [] } });
+  await interaction.editReply({ content: makeReply(result.entry, interaction.options.getInteger('level') ?? result.technicalLevel), allowedMentions: { parse: [] } });
 }

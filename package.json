@@ -5,9 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "tsx index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && npm run build:web",
     "start": "node dist/index.js",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts tests/*.test.jsx",
+    "build:web": "esbuild front/web/app.jsx --bundle --minify --outfile=dist/web/app.js --define:process.env.NODE_ENV=\\\"production\\\"",
+    "start:web": "node dist/back/web/server.js"
   },
   "repository": {
     "type": "git",
@@ -24,13 +26,18 @@
     "@supabase/supabase-js": "^2.103.0",
     "discord.js": "^14.26.2",
     "dotenv": "^17.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.3.6",
     "zod-to-json-schema": "^3.25.2"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "^0.27.7",
     "tsx": "^4.19.4",
     "typescript": "^5.8.3"
   },
-  "engines": {"node": ">=20"}
+  "engines": {
+    "node": ">=20"
+  }
 }

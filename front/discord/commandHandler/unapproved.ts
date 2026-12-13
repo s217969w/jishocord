@@ -1,5 +1,5 @@
 import { CacheType, ChatInputCommandInteraction } from 'discord.js';
-import { getUnapproved } from '../../back/DB.js';
+import { getUnapproved } from '../../../back/DB.js';
 
 export async function unapprovedListUp(interaction: ChatInputCommandInteraction<CacheType>): Promise<void> {
   const result = await getUnapproved(interaction.guildId);

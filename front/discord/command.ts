@@ -6,10 +6,12 @@ import {
   Routes,
   SlashCommandBuilder,
 } from 'discord.js';
-import { approve, deleteWord, editWord } from '../back/DB.js';
-import { DictionaryScope, EditDetails, Envs } from '../back/interface.js';
-import { makeReply, onAsked, registerGeneratedWord } from './commandHandler/ask.js';
+import { approve, deleteWord, editWord, setTechnicalLevel } from '../../back/DB.js';
+import { audienceLevels, fields, DictionaryScope, EditDetails, Envs } from '../../back/interface.js';
+import { makeReply, onAsked, generateData } from './commandHandler/ask.js';
 import { unapprovedListUp } from './commandHandler/unapproved.js';
+
+import { issueWebLink } from '../../back/web/access.js';
 
 const scopeOption = (option: import('discord.js').SlashCommandStringOption) =>
   option
@@ -18,12 +20,22 @@ const scopeOption = (option: import('discord.js').SlashCommandStringOption) =>
     .setRequired(true)
     .addChoices({ name: 'ローカル', value: 'local' }, { name: 'パブリック', value: 'public' });
 
+const levelChoices = audienceLevels.map((name, value) => ({ name: `${value} ${name}`, value }));
+
 const commands = [
+  new SlashCommandBuilder().setName('add').setDescription('辞書への用語登録フォームを開きます'),
+  new SlashCommandBuilder().setName('manage').setDescription('辞書の管理画面を開きます')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild),
   new SlashCommandBuilder().setName('ping').setDescription('Replies with Pong!'),
   new SlashCommandBuilder()
     .setName('ask')
     .setDescription('技術用語の説明を表示します')
-    .addStringOption((option) => option.setName('word').setDescription('調べたい単語').setRequired(true)),
+    .addStringOption((option) => option.setName('word').setDescription('調べたい単語').setRequired(true))
+    .addIntegerOption((option) => option.setName('level').setDescription('説明の技術レベル（省略時はサーバー設定）').addChoices(...levelChoices)),
+  new SlashCommandBuilder()
+    .setName('server-level').setDescription('サーバーの説明レベルを設定します')
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageGuild)
+    .addIntegerOption((option) => option.setName('level').setDescription('説明の技術レベル').setRequired(true).addChoices(...levelChoices)),
   new SlashCommandBuilder().setName('unapproved').setDescription('未承認の単語リストを表示します'),
   new SlashCommandBuilder()
     .setName('register')
@@ -47,7 +59,11 @@ const commands = [
     .addStringOption((option) => option.setName('fullword').setDescription('正式名称'))
     .addStringOption((option) => option.setName('japanese').setDescription('正式名称の日本語表記'))
     .addStringOption((option) => option.setName('summary').setDescription('概要文'))
-    .addStringOption((option) => option.setName('detail').setDescription('説明文'))
+    .addStringOption((option) => option.setName('detail').setDescription('指定レベルの説明文（標準は1）'))
+    .addIntegerOption((option) => option.setName('detail-level').setDescription('編集する説明のレベル').addChoices(...levelChoices))
+    .addIntegerOption((option) => option.setName('word-level').setDescription('単語のレベル').setMinValue(0).setMaxValue(4))
+    .addStringOption((option) => option.setName('field').setDescription('小分野')
+      .addChoices(...Object.entries(fields).map(([value, name]) => ({ name, value }))))
     .addStringOption((option) => option.setName('canonicalword').setDescription('承認時に使う正規語候補'))
     .addStringOption((option) => option.setName('aliases').setDescription('表記ゆれ候補（カンマ区切り、最大4件）')),
   new SlashCommandBuilder()
@@ -87,8 +103,30 @@ export async function interactionHandler(interaction: Interaction<CacheType>): P
     if (interaction.commandName === 'ask') return await onAsked(interaction);
     if (interaction.commandName === 'unapproved') return await unapprovedListUp(interaction);
 
+    if (interaction.commandName === 'add' || interaction.commandName === 'manage') {
+      if (!interaction.guildId || (interaction.commandName === 'manage' &&
+          !interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild))) {
+        await interaction.reply({ content: '対象サーバーまたは管理権限を確認できません。', flags: 'Ephemeral' });
+        return;
+      }
+      await interaction.deferReply({ flags: 'Ephemeral' });
+      const url = await issueWebLink(interaction.guildId, interaction.user.id, interaction.commandName);
+      await interaction.editReply(`[辞書のフォームを開く](${url})（15分間有効・本人のみ）`);
+      return;
+    }
+
     if (!interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild)) {
       await interaction.reply({ content: 'この操作には「サーバー管理」権限が必要です。', flags: 'Ephemeral' });
+      return;
+    }
+    if (interaction.commandName === 'server-level') {
+      if (!interaction.guildId) {
+        await interaction.reply({ content: 'サーバー内で使用してください。', flags: 'Ephemeral' });
+        return;
+      }
+      const level = interaction.options.getInteger('level', true);
+      const result = await setTechnicalLevel(interaction.guildId, level);
+      await interaction.reply({ content: result.ok ? `サーバーの説明レベルを${level}に設定しました。` : result.message, flags: 'Ephemeral' });
       return;
     }
     const word = interaction.options.getString('word', true);
@@ -96,11 +134,11 @@ export async function interactionHandler(interaction: Interaction<CacheType>): P
     const context = { guildId: interaction.guildId, discordUserId: interaction.user.id };
     if (interaction.commandName === 'register') {
       await interaction.deferReply({ flags: 'Ephemeral' });
-      const result = await registerGeneratedWord(word, interaction.guildId, interaction.user.id, scope);
+      const result = await generateData(word, interaction.guildId, interaction.user.id, scope);
       const content = result.type === 'found'
-        ? `${makeReply(result.entry)}\n\n登録候補を作成しました。内容を確認して \`/approve\` してください。`
+        ? `${makeReply(result.entry, result.technicalLevel)}\n\n登録候補を作成しました。内容を確認して \`/approve\` してください。`
         : result.type === 'already_exists'
-          ? `${makeReply(result.entry)}\n\nこの表記は既存の承認済み項目に登録されています。`
+          ? `${makeReply(result.entry, result.technicalLevel)}\n\nこの表記は既存の承認済み項目に登録されています。`
         : result.type === 'not_explainable'
           ? 'その言葉の登録候補は作成できませんでした。'
           : result.message;
@@ -119,6 +157,9 @@ export async function interactionHandler(interaction: Interaction<CacheType>): P
         fullWord: interaction.options.getString('fullword'),
         Japanese: interaction.options.getString('japanese'),
         summary: interaction.options.getString('summary'),
+        detailLevel: interaction.options.getInteger('detail-level'),
+        fieldTag: interaction.options.getString('field'),
+        wordLevel: interaction.options.getInteger('word-level'),
         detail: interaction.options.getString('detail'),
         canonicalWord: interaction.options.getString('canonicalword'),
         aliases: interaction.options.getString('aliases')?.split(',').map((alias) => alias.trim()).filter(Boolean) ?? null,

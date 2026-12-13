@@ -8,6 +8,7 @@ import {
   DictionaryScope,
   EditDetails,
   GuildSettings,
+  FieldTag,
 } from './interface.js';
 import { createLogContext, logError } from './logger.js';
 import { dictionaryInputSchema, editDetailsSchema, normalizeWord } from './validation.js';
@@ -22,7 +23,7 @@ if (!supabaseUrl || !supabaseSecretKey) {
   throw new Error('SUPABASE_URL または SUPABASE_SECRET_KEY が設定されていません');
 }
 
-const supabase = createClient(supabaseUrl, supabaseSecretKey, {
+export const supabase = createClient(supabaseUrl, supabaseSecretKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
@@ -36,6 +37,11 @@ interface DictionaryRow {
   japanese: string | null;
   summary: string;
   detail: string;
+  detail_0: string | null;
+  detail_2: string | null;
+  detail_3: string | null;
+  field_tag: FieldTag | null;
+  word_level: number | null;
   normalized_word: string;
   status: DictionaryEntry['status'];
   source: DictionaryEntry['source'];
@@ -51,6 +57,7 @@ interface DictionaryRow {
 
 interface GuildSettingsRow {
   guild_id: string;
+  technical_level: number;
   local_dictionary_enabled: boolean;
   local_entry_limit: number;
   public_submission_enabled: boolean;
@@ -69,7 +76,9 @@ function toEntry(row: DictionaryRow): DictionaryEntry {
     fullWord: row.full_word,
     Japanese: row.japanese,
     summary: row.summary,
-    detail: row.detail,
+    details: [row.detail_0, row.detail, row.detail_2, row.detail_3],
+    fieldTag: row.field_tag,
+    wordLevel: row.word_level,
     normalizedWord: row.normalized_word,
     status: row.status,
     source: row.source,
@@ -126,6 +135,7 @@ export async function ensureGuildSettings(guildId: string): Promise<AppResult<Gu
     ok: true,
     value: {
       guildId: row.guild_id,
+      technicalLevel: row.technical_level,
       localDictionaryEnabled: row.local_dictionary_enabled,
       localEntryLimit: row.local_entry_limit,
       publicSubmissionEnabled: row.public_submission_enabled,
@@ -134,6 +144,15 @@ export async function ensureGuildSettings(guildId: string): Promise<AppResult<Gu
       blockedReason: row.blocked_reason,
     },
   };
+}
+
+export async function setTechnicalLevel(guildId: string, level: number): Promise<AppResult<null>> {
+  if (!Number.isInteger(level) || level < 0 || level > 3) {
+    return { ok: false, error: 'invalid_input', message: '技術レベルは0〜3で指定してください。' };
+  }
+  const { error } = await supabase.from('guild_settings').upsert({ guild_id: guildId, technical_level: level });
+  if (error) return databaseFailure('setTechnicalLevel', error);
+  return { ok: true, value: null };
 }
 
 export async function markGuildDeparted(guildId: string): Promise<AppResult<null>> {
@@ -178,7 +197,12 @@ export async function addWord(
       full_word: parsed.data.fullWord,
       japanese: parsed.data.Japanese,
       summary: parsed.data.summary,
-      detail: parsed.data.detail,
+      detail_0: parsed.data.details[0],
+      detail: parsed.data.details[1],
+      detail_2: parsed.data.details[2],
+      detail_3: parsed.data.details[3],
+      field_tag: parsed.data.fieldTag,
+      word_level: parsed.data.wordLevel,
       status: 'pending',
       source: 'ai',
       created_by_discord_user_id: context.discordUserId ?? null,
@@ -197,7 +221,8 @@ async function findInScope(normalized: string, guildId: string | null): Promise<
     .from('dictionary_entries')
     .select()
     .eq('normalized_word', normalized)
-    .neq('status', 'reject');
+    .or('status.eq.approved,and(source.eq.ai,status.eq.pending)')
+    .order('status').order('updated_at', { ascending: false }).limit(1);
 
   query = guildId ? query.eq('scope', 'local').eq('guild_id', guildId) : query.eq('scope', 'public').is('guild_id', null);
   const { data, error } = await query.maybeSingle();
@@ -220,17 +245,21 @@ async function findInScope(normalized: string, guildId: string | null): Promise<
   return { ok: true, value: toEntry(related as DictionaryRow) };
 }
 
-export async function getTips(word: string, guildId: string | null): Promise<AppResult<DictionaryEntry | null>> {
+export async function getTips(word: string, guildId: string | null): Promise<AppResult<{ entry: DictionaryEntry | null; technicalLevel: number }>> {
   const normalized = normalizeWord(word);
+  let technicalLevel = 1;
   if (guildId) {
     const settings = await ensureGuildSettings(guildId);
     if (!settings.ok) return settings;
+    technicalLevel = settings.value.technicalLevel;
     if (settings.value.localDictionaryEnabled && !settings.value.blockedAt) {
       const local = await findInScope(normalized, guildId);
-      if (!local.ok || local.value) return local;
+      if (!local.ok) return local;
+      if (local.value) return { ok: true, value: { entry: local.value, technicalLevel } };
     }
   }
-  return findInScope(normalized, null);
+  const result = await findInScope(normalized, null);
+  return result.ok ? { ok: true, value: { entry: result.value, technicalLevel } } : result;
 }
 
 export async function getUnapproved(guildId: string | null): Promise<AppResult<Array<Pick<DictionaryEntry, 'word' | 'scope'>>>> {
@@ -325,13 +354,19 @@ export async function editWord(
     return { ok: false, error: 'forbidden', message: 'このサーバーではパブリック辞書を編集できません。' };
   }
 
+  if (parsed.data.detailLevel !== null && parsed.data.detail === null) {
+    return { ok: false, error: 'invalid_input', message: '編集するレベルの説明文を指定してください。' };
+  }
+  const level = parsed.data.detailLevel ?? 1;
   const updates = Object.fromEntries(
     Object.entries({
       pronounce: parsed.data.pronounce,
       full_word: parsed.data.fullWord,
       japanese: parsed.data.Japanese,
       summary: parsed.data.summary,
-      detail: parsed.data.detail,
+      [level === 1 ? 'detail' : `detail_${level}`]: parsed.data.detail,
+      field_tag: parsed.data.fieldTag,
+      word_level: parsed.data.wordLevel,
       canonical_word_candidate: parsed.data.canonicalWord,
       alias_candidates: parsed.data.aliases === null || parsed.data.canonicalWord === null
         ? null
@@ -341,12 +376,14 @@ export async function editWord(
   let query = supabase
     .from('dictionary_entries')
     .update(updates)
+    .neq('status', 'deleted')
+    .is('web_revision', null)
     .eq('normalized_word', normalizeWord(parsed.data.word))
     .eq('scope', scope);
   query = scope === 'local' ? query.eq('guild_id', context.guildId) : query.is('guild_id', null);
   const { data, error } = await query.select().maybeSingle();
   if (error) return databaseFailure('editWord', error);
-  if (!data) return { ok: false, error: 'not_found', message: '単語が見つかりません。' };
+  if (!data) return { ok: false, error: 'not_found', message: '編集できる単語が見つかりません。Webで登録・更新した用語は /manage で編集してください。' };
   return { ok: true, value: toEntry(data as DictionaryRow) };
 }
 
@@ -370,7 +407,8 @@ export async function deleteWord(
   }
   let query = supabase
     .from('dictionary_entries')
-    .delete()
+    .update({ status: 'deleted', reviewed_by_discord_user_id: context.discordUserId })
+    .neq('status', 'deleted')
     .eq('normalized_word', normalizeWord(word))
     .eq('scope', scope);
   query = scope === 'local' ? query.eq('guild_id', context.guildId) : query.is('guild_id', null);

@@ -13,7 +13,9 @@ const valid = {
   fullWord: 'Breadth First Search',
   Japanese: '幅優先探索',
   summary: '探索アルゴリズムのひとつだよ。',
-  detail: '近い頂点から探索するよ。',
+  details: ['初学者向け', '入門向け', '基礎', '発展'],
+  fieldTag: 'algorithm',
+  wordLevel: 2,
   canonicalWord: 'BFS',
   aliases: ['bfs', 'ビーエフエス'],
 };
@@ -42,4 +44,18 @@ test('検索語をNFKC・小文字・空白統一で正規化する', () => {
 
 test('Discordメンションを無効化する', () => {
   assert.equal(neutralizeDiscordMentions('@everyone'), '@\u200beveryone');
+});
+
+test('分類と4段階の説明を検証する', () => {
+  for (const wordLevel of [0, 4]) {
+    assert.equal(dictionaryInputSchema.safeParse({ ...valid, wordLevel }).success, true);
+  }
+  for (const changes of [
+    { wordLevel: -1 }, { wordLevel: 5 }, { wordLevel: 1.5 }, { fieldTag: 'unknown' },
+    { details: valid.details.slice(1) }, { details: [...valid.details, '余分'] },
+    { details: ['', ...valid.details.slice(1)] },
+    { details: [...valid.details.slice(1), '長'.repeat(801)] },
+  ]) {
+    assert.equal(dictionaryInputSchema.safeParse({ ...valid, ...changes }).success, false);
+  }
 });

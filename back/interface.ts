@@ -11,8 +11,16 @@ export const dictionaryLimits = {
   departedGuildRetentionDays: 90,
 } as const;
 
+export const fields = {
+  algorithm: 'アルゴリズム', network: 'ネットワーク', programming: 'プログラミング',
+  database: 'データベース', hardware: 'ハードウェア', security: 'セキュリティ',
+  ai: '人工知能', other: 'その他',
+} as const;
+export type FieldTag = keyof typeof fields;
+export const audienceLevels = ['IT初学者', '情報系1年生', '情報系学生・若手技術者', '経験のあるIT技術者'] as const;
+
 export type DictionaryScope = 'public' | 'local';
-export type DictionaryStatus = 'draft' | 'pending' | 'approved' | 'rejected';
+export type DictionaryStatus = 'draft' | 'pending' | 'approved' | 'rejected' | 'deleted';
 export type DictionarySource = 'human' | 'ai' | 'seed';
 
 export interface DictionaryEntry {
@@ -24,7 +32,9 @@ export interface DictionaryEntry {
   fullWord: string | null;
   Japanese: string | null;
   summary: string;
-  detail: string;
+  details: (string | null)[];
+  fieldTag: FieldTag | null;
+  wordLevel: number | null;
   normalizedWord: string;
   status: DictionaryStatus;
   source: DictionarySource;
@@ -44,7 +54,9 @@ export interface DictionaryInput {
   fullWord: string | null;
   Japanese: string | null;
   summary: string;
-  detail: string;
+  details: string[];
+  fieldTag: FieldTag;
+  wordLevel: number;
   canonicalWord: string;
   aliases: string[];
 }
@@ -56,6 +68,9 @@ export interface EditDetails {
   Japanese: string | null;
   summary: string | null;
   detail: string | null;
+  detailLevel: number | null;
+  fieldTag: string | null;
+  wordLevel: number | null;
   canonicalWord: string | null;
   aliases: string[] | null;
 }
@@ -67,6 +82,7 @@ export interface DictionaryContext {
 
 export interface GuildSettings {
   guildId: string;
+  technicalLevel: number;
   localDictionaryEnabled: boolean;
   localEntryLimit: number;
   publicSubmissionEnabled: boolean;
@@ -112,4 +128,13 @@ export interface LogContext {
   operation: string;
   guildId?: string | null;
   discordUserId?: string;
+}
+
+export type WebPurpose = 'add' | 'manage';
+export interface WebSession {
+  id: string;
+  guild_id: string;
+  discord_user_id: string;
+  purpose: WebPurpose;
+  expires_at: string;
 }
