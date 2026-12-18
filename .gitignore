@@ -1,4 +1,10 @@
 node_modules
+dist
 config.json
 .env
+.env.*
+!.env.example
+
 ts_refact
+memo/blueprint-codex.md
+AGENT.md
